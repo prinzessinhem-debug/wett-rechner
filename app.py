@@ -34,20 +34,17 @@ CSV_ZUORDNUNG = {
     "soccer_greece_super_league": "G1",
     "soccer_spl": "SC0"
 }
-
 @st.cache_data(ttl=3600)
 def lade_alle_verfuegbaren_ligen(api_key):
     if not api_key:
         return dict()
     host = "https://api." + "the-odds-api" + ".com"
-    url = host + "/v4/sports/"
     try:
-        resp = requests.get(url, params={"apiKey": api_key}, timeout=10)
+        resp = requests.get(host + "/v4/sports/", params={"apiKey": api_key}, timeout=10)
         if resp.status_code != 200:
             return dict()
-        daten = resp.json()
         ergebnis = dict()
-        for item in daten:
+        for item in resp.json():
             gruppe = item.get("group", "")
             key = item.get("key", "")
             titel = item.get("title", key)
@@ -66,13 +63,13 @@ def lade_live_spiele(sport_key, api_key):
     if not api_key:
         return list()
     host = "https://api." + "the-odds-api" + ".com"
-    pfad = f"/v4/sports/{sport_key}/odds/"
     params = {"apiKey": api_key, "regions": "eu", "markets": "h2h,totals", "oddsFormat": "decimal"}
     try:
-        resp = requests.get(host + pfad, params=params, timeout=10)
+        resp = requests.get(host + f"/v4/sports/{sport_key}/odds/", params=params, timeout=10)
         return resp.json() if resp.status_code == 200 else list()
     except Exception:
         return list()
+
 @st.cache_data(ttl=3600)
 def lade_verletzungen_fussball(heim_name, ausw_name, datum_str, sports_key):
     if not sports_key:
@@ -111,7 +108,6 @@ def lade_verletzungen_fussball(heim_name, ausw_name, datum_str, sports_key):
         return heim_ausfaelle, ausw_ausfaelle, "OK"
     except Exception as e:
         return list(), list(), f"Hinweis: {e}"
-
 def zeige_ergebnis(titel, prob, quote, bankroll):
     faire_quote = 100 / prob if prob > 0 else 99.0
     ev = ((prob / 100) * quote - 1) * 100
@@ -137,18 +133,18 @@ def zeige_ergebnis(titel, prob, quote, bankroll):
         st.error(f"**🔴 ROT – NICHT WETTEN: {titel}**\n\n"
                  f"Wahrscheinlichkeit: **{prob:.1f}%** (Faire Quote: {faire_quote:.2f}) | "
                  f"Quote: **{quote:.2f}** | EV: **{ev:+.1f}%**")
+
 @st.cache_data(ttl=1800)
 def lade_rohe_tabelle(liga_code):
     domain = "https://www." + "football-data" + ".co.uk"
-    pfad = f"/mmz4281/2627/{liga_code}.csv"
-    return pd.read_csv(domain + pfad)
+    return pd.read_csv(domain + f"/mmz4281/2627/{liga_code}.csv")
 
 @st.cache_data(ttl=3600)
 def lade_liga_daten(liga_code):
     df = lade_rohe_tabelle(liga_code)
     hat_schuesse = 'HST' in df.columns and 'AST' in df.columns
-    spalten = ['HomeTeam', 'AwayTeam', 'FTHG', 'FTAG'] + (['HST', 'AST'] if hat_schuesse else list())
-    df = df[spalten].dropna()
+    spalten = ('HomeTeam', 'AwayTeam', 'FTHG', 'FTAG', 'HST', 'AST') if hat_schuesse else ('HomeTeam', 'AwayTeam', 'FTHG', 'FTAG')
+    df = df.loc[:, spalten].dropna()
     df['weight'] = 1.0
     df.loc[int(len(df) * 0.75):, 'weight'] = 1.5
     avg_home = np.average(df['FTHG'], weights=df['weight'])
@@ -204,9 +200,11 @@ with c_top3:
     def_sports = st.secrets["API_SPORTS_KEY"] if "API_SPORTS_KEY" in st.secrets else ""
     sports_key = st.text_input("🏥 API-Sports Key:", value=def_sports, type="password")
 
-tab_live, tab_manuell, tab_tracker = st.tabs([
-    "⚡ Live-Spiele & Quoten (Alle API-Ligen)", "✍️ Manuell (Mini-Ligen / Exoten)", f"📋 Meine Wetten ({len(st.session_state.wett_liste)})"
-])
+tab_live, tab_manuell, tab_tracker = st.tabs((
+    "⚡ Live-Spiele & Quoten (Alle API-Ligen)",
+    "✍️ Manuell (Mini-Ligen / Exoten)",
+    f"📋 Meine Wetten ({len(st.session_state.wett_liste)})"
+))
 
 with tab_live:
     if not api_key:
@@ -217,7 +215,7 @@ with tab_live:
             st.error("Ligen konnten nicht geladen werden. Bitte prüfe deinen Odds API Key.")
         else:
             st.caption(f"✅ {len(alle_ligen)} aktive Ligen & Turniere weltweit geladen (einfach im Feld tippen zum Suchen!):")
-            gew_liga = st.selectbox("1. Sportart & Liga wählen (zum Suchen einfach losschreiben):", list(alle_ligen.keys()))
+            gew_liga = st.selectbox("1. Sportart & Liga wählen:", list(alle_ligen.keys()))
             sport_key, csv_code, typ = alle_ligen[gew_liga]
             spiele_liste = lade_live_spiele(sport_key, api_key)
             
@@ -225,7 +223,7 @@ with tab_live:
                 st.warning("Aktuell keine kommenden Spiele mit offenen Quoten in dieser Liga gefunden.")
             else:
                 spiel_namen = [f"{s['home_team']} vs. {s['away_team']} ({s['commence_time'][:10]})" for s in spiele_liste]
-                ausw_idx = st.selectbox("2. Kommendes Spiel anklicken (Quoten & Verletzungen laden automatisch!):", range(len(spiel_namen)), format_func=lambda i: spiel_namen[i])
+                ausw_idx = st.selectbox("2. Kommendes Spiel anklicken:", range(len(spiel_namen)), format_func=lambda i: spiel_namen[i])
                 spiel = spiele_liste[ausw_idx]
                 
                 heim_api = spiel['home_team']
@@ -272,8 +270,7 @@ with tab_live:
                 q_ov_auto = round(float(np.mean(q_ov_list)), 2) if q_ov_list else 1.85
                 q_un_auto = round(float(np.mean(q_un_list)), 2) if q_un_list else 1.90
 
-                st.caption(f"Quoten aus {len(spiel.get('bookmakers', list()))} Buchmachern geladen (bei Bedarf an Betano anpassen):")
-                
+                st.caption(f"Quoten aus {len(spiel.get('bookmakers', list()))} Buchmachern geladen:")
                 if typ == "fussball":
                     qc1, qc2, qc3 = st.columns(3)
                     q1_live = qc1.number_input("Quote 1 (Heim)", 1.01, 50.0, q1_auto, 0.05, key=f"q1_{spiel['id']}")
@@ -294,14 +291,13 @@ with tab_live:
                         q_ov_live = tc2.number_input("Quote Über Punkte", 1.01, 20.0, q_ov_auto, 0.05, key=f"bqov_{spiel['id']}")
                         q_un_live = tc3.number_input("Quote Unter Punkte", 1.01, 20.0, q_un_auto, 0.05, key=f"bqun_{spiel['id']}")
 
-                impact_live = st.slider("Verletzungs- & News-Einfluss (% automatisch vorausgefüllt):", -25, 25, auto_impact, 1, key=f"imp_{spiel['id']}")
+                impact_live = st.slider("Verletzungs- & News-Einfluss (%):", -25, 25, auto_impact, 1, key=f"imp_{spiel['id']}")
 
                 if st.button("🚀 Live-Spiel komplett analysieren", type="primary", use_container_width=True):
                     if typ == "fussball":
                         raw1, rawx, raw2 = 1/q1_auto, 1/qx_auto, 1/q2_auto
                         overround = raw1 + rawx + raw2
                         mkt_p1, mkt_px, mkt_p2 = (raw1/overround)*100, (rawx/overround)*100, (raw2/overround)*100
-                        
                         hat_csv = False
                         if csv_code != "MANUELL":
                             try:
@@ -314,33 +310,27 @@ with tab_live:
                                     hat_csv = True
                             except Exception:
                                 pass
-                        
                         if not hat_csv:
                             tot_goals = 2.65 if q_ov_auto >= q_un_auto else 2.95
                             ratio = mkt_p1 / max(mkt_p1 + mkt_p2, 1.0)
                             exp_h = max(tot_goals * ratio, 0.3)
                             exp_a = max(tot_goals * (1 - ratio), 0.3)
-                            
                         faktor = impact_live / 100.0
                         if faktor < 0:
                             exp_h *= (1 + faktor)
                         elif faktor > 0:
                             exp_a *= (1 - faktor)
-                            
                         prob_matrix = dixon_coles_matrix(exp_h, exp_a)
                         stat_p1 = np.sum(np.tril(prob_matrix, -1)) * 100
                         stat_px = np.sum(np.diag(prob_matrix)) * 100
                         stat_p2 = np.sum(np.triu(prob_matrix, 1)) * 100
-                        
                         p1 = 0.5 * stat_p1 + 0.5 * mkt_p1 if hat_csv else stat_p1
                         px = 0.5 * stat_px + 0.5 * mkt_px if hat_csv else stat_px
                         p2 = 0.5 * stat_p2 + 0.5 * mkt_p2 if hat_csv else stat_p2
-                        
                         alle_linien = dict()
                         for l in TOR_LINIEN:
                             p_u = sum(prob_matrix.item(i, j) * 100 for i in range(10) for j in range(10) if i + j <= int(l))
                             alle_linien[l] = {"ov": 100 - p_u, "un": p_u}
-                            
                         st.session_state.letztes_spiel = {
                             "liga_code": csv_code, "heim": heim_api, "ausw": ausw_api,
                             "p1": p1, "px": px, "p2": p2, "p_btts": np.sum(prob_matrix[1:, 1:]) * 100,
@@ -348,173 +338,15 @@ with tab_live:
                             "tor_linie": linie_live, "q1": q1_live, "qx": qx_live, "q2": q2_live,
                             "q_over": q_ov_live, "q_under": q_un_live
                         }
-st.title("🏆 Live-Quoten & Verletzungs-Cockpit")
-
-c_top1, c_top2, c_top3 = st.columns(3)
-with c_top1:
-    bankroll = st.number_input("💰 Bankroll (€):", min_value=10.0, value=100.0, step=10.0)
-with c_top2:
-    def_odds = st.secrets["ODDS_API_KEY"] if "ODDS_API_KEY" in st.secrets else ""
-    api_key = st.text_input("🔑 Odds API Key:", value=def_odds, type="password")
-with c_top3:
-    def_sports = st.secrets["API_SPORTS_KEY"] if "API_SPORTS_KEY" in st.secrets else ""
-    sports_key = st.text_input("🏥 API-Sports Key:", value=def_sports, type="password")
-
-tab_live, tab_manuell, tab_tracker = st.tabs([
-    "⚡ Live-Spiele & Quoten (Alle API-Ligen)", "✍️ Manuell (Mini-Ligen / Exoten)", f"📋 Meine Wetten ({len(st.session_state.wett_liste)})"
-])
-
-with tab_live:
-    if not api_key:
-        st.info("Trage oben deinen **Odds API Key** ein (oder speichere beide Keys unter Manage App -> Settings -> Secrets).")
-    else:
-        alle_ligen = lade_alle_verfuegbaren_ligen(api_key)
-        if not alle_ligen:
-            st.error("Ligen konnten nicht geladen werden. Bitte prüfe deinen Odds API Key.")
-        else:
-            st.caption(f"✅ {len(alle_ligen)} aktive Ligen & Turniere weltweit geladen (einfach im Feld tippen zum Suchen!):")
-            gew_liga = st.selectbox("1. Sportart & Liga wählen (zum Suchen einfach losschreiben):", list(alle_ligen.keys()))
-            sport_key, csv_code, typ = alle_ligen[gew_liga]
-            spiele_liste = lade_live_spiele(sport_key, api_key)
-            
-            if not spiele_liste:
-                st.warning("Aktuell keine kommenden Spiele mit offenen Quoten in dieser Liga gefunden.")
-            else:
-                spiel_namen = [f"{s['home_team']} vs. {s['away_team']} ({s['commence_time'][:10]})" for s in spiele_liste]
-                ausw_idx = st.selectbox("2. Kommendes Spiel anklicken (Quoten & Verletzungen laden automatisch!):", range(len(spiel_namen)), format_func=lambda i: spiel_namen[i])
-                spiel = spiele_liste[ausw_idx]
-                
-                heim_api = spiel['home_team']
-                ausw_api = spiel['away_team']
-                spiel_datum = spiel['commence_time'][:10]
-                
-                auto_impact = 0
-                if typ == "fussball" and sports_key:
-                    h_inj, a_inj, inj_status = lade_verletzungen_fussball(heim_api, ausw_api, spiel_datum, sports_key)
-                    if h_inj or a_inj:
-                        auto_impact = min(max((len(a_inj) - len(h_inj)) * 3, -25), 25)
-                        st.warning(f"🏥 **Automatischer Verletzungs-Report gefunden!**\n\n"
-                                   f"**{heim_api} Ausfälle ({len(h_inj)}):** {', '.join(h_inj) if h_inj else 'Keine'}\n\n"
-                                   f"**{ausw_api} Ausfälle ({len(a_inj)}):** {', '.join(a_inj) if a_inj else 'Keine'}")
-                    else:
-                        st.caption(f"🏥 Verletzungs-Check: {inj_status}")
-
-                q1_list, qx_list, q2_list = list(), list(), list()
-                tot_line = 2.5 if typ == "fussball" else 180.5
-                q_ov_list, q_un_list = list(), list()
-                
-                for bm in spiel.get('bookmakers', list()):
-                    for m in bm.get('markets', list()):
-                        if m['key'] == 'h2h':
-                            for out in m['outcomes']:
-                                if out['name'] == heim_api:
-                                    q1_list.append(out['price'])
-                                elif out['name'] == ausw_api:
-                                    q2_list.append(out['price'])
-                                elif out['name'] == 'Draw':
-                                    qx_list.append(out['price'])
-                        elif m['key'] == 'totals':
-                            for out in m['outcomes']:
-                                if 'point' in out:
-                                    tot_line = out['point']
-                                if out['name'] == 'Over':
-                                    q_ov_list.append(out['price'])
-                                elif out['name'] == 'Under':
-                                    q_un_list.append(out['price'])
-
-                q1_auto = round(float(np.mean(q1_list)), 2) if q1_list else 2.00
-                qx_auto = round(float(np.mean(qx_list)), 2) if qx_list else 3.40
-                q2_auto = round(float(np.mean(q2_list)), 2) if q2_list else 3.20
-                q_ov_auto = round(float(np.mean(q_ov_list)), 2) if q_ov_list else 1.85
-                q_un_auto = round(float(np.mean(q_un_list)), 2) if q_un_list else 1.90
-
-                st.caption(f"Quoten aus {len(spiel.get('bookmakers', list()))} Buchmachern geladen (bei Bedarf an Betano anpassen):")
-                
-                if typ == "fussball":
-                    qc1, qc2, qc3 = st.columns(3)
-                    q1_live = qc1.number_input("Quote 1 (Heim)", 1.01, 50.0, q1_auto, 0.05, key=f"q1_{spiel['id']}")
-                    qx_live = qc2.number_input("Quote X (Unent.)", 1.01, 50.0, qx_auto, 0.05, key=f"qx_{spiel['id']}")
-                    q2_live = qc3.number_input("Quote 2 (Ausw.)", 1.01, 50.0, q2_auto, 0.05, key=f"q2_{spiel['id']}")
-                    
-                    tc1, tc2, tc3 = st.columns(3)
-                    linie_live = tc1.selectbox("Über/Unter Linie:", TOR_LINIEN, index=2, key=f"lin_{spiel['id']}")
-                    q_ov_live = tc2.number_input(f"Quote Über {linie_live}", 1.01, 50.0, q_ov_auto, 0.05, key=f"qov_{spiel['id']}")
-                    q_un_live = tc3.number_input(f"Quote Unter {linie_live}", 1.01, 50.0, q_un_auto, 0.05, key=f"qun_{spiel['id']}")
-                else:
-                    qc1, qc2 = st.columns(2)
-                    q1_live = qc1.number_input(f"Quote Sieg {heim_api}", 1.01, 50.0, q1_auto, 0.05, key=f"q1_{spiel['id']}")
-                    q2_live = qc2.number_input(f"Quote Sieg {ausw_api}", 1.01, 50.0, q2_auto, 0.05, key=f"q2_{spiel['id']}")
-                    if typ == "basket":
-                        tc1, tc2, tc3 = st.columns(3)
-                        linie_live = tc1.number_input("Punkte-Linie:", 100.0, 280.0, float(tot_line), 0.5, key=f"blin_{spiel['id']}")
-                        q_ov_live = tc2.number_input("Quote Über Punkte", 1.01, 20.0, q_ov_auto, 0.05, key=f"bqov_{spiel['id']}")
-                        q_un_live = tc3.number_input("Quote Unter Punkte", 1.01, 20.0, q_un_auto, 0.05, key=f"bqun_{spiel['id']}")
-
-                impact_live = st.slider("Verletzungs- & News-Einfluss (% automatisch vorausgefüllt):", -25, 25, auto_impact, 1, key=f"imp_{spiel['id']}")
-
-                if st.button("🚀 Live-Spiel komplett analysieren", type="primary", use_container_width=True):
-                    if typ == "fussball":
-                        raw1, rawx, raw2 = 1/q1_auto, 1/qx_auto, 1/q2_auto
-                        overround = raw1 + rawx + raw2
-                        mkt_p1, mkt_px, mkt_p2 = (raw1/overround)*100, (rawx/overround)*100, (raw2/overround)*100
-                        
-                        hat_csv = False
-                        if csv_code != "MANUELL":
-                            try:
-                                stats, avg_h, avg_a, csv_teams, _ = lade_liga_daten(csv_code)
-                                h_match = finde_team_passend(heim_api, csv_teams)
-                                a_match = finde_team_passend(ausw_api, csv_teams)
-                                if h_match and a_match:
-                                    exp_h = stats[h_match]['att_h'] * stats[a_match]['def_a'] * avg_h
-                                    exp_a = stats[a_match]['att_a'] * stats[h_match]['def_h'] * avg_a
-                                    hat_csv = True
-                            except Exception:
-                                pass
-                        
-                        if not hat_csv:
-                            tot_goals = 2.65 if q_ov_auto >= q_un_auto else 2.95
-                            ratio = mkt_p1 / max(mkt_p1 + mkt_p2, 1.0)
-                            exp_h = max(tot_goals * ratio, 0.3)
-                            exp_a = max(tot_goals * (1 - ratio), 0.3)
-                            
-                        faktor = impact_live / 100.0
-                        if faktor < 0:
-                            exp_h *= (1 + faktor)
-                        elif faktor > 0:
-                            exp_a *= (1 - faktor)
-                            
-                        prob_matrix = dixon_coles_matrix(exp_h, exp_a)
-                        stat_p1 = np.sum(np.tril(prob_matrix, -1)) * 100
-                        stat_px = np.sum(np.diag(prob_matrix)) * 100
-                        stat_p2 = np.sum(np.triu(prob_matrix, 1)) * 100
-                        
-                        p1 = 0.5 * stat_p1 + 0.5 * mkt_p1 if hat_csv else stat_p1
-                        px = 0.5 * stat_px + 0.5 * mkt_px if hat_csv else stat_px
-                        p2 = 0.5 * stat_p2 + 0.5 * mkt_p2 if hat_csv else stat_p2
-                        
-                        alle_linien = dict()
-                        for l in TOR_LINIEN:
-                            p_u = sum(prob_matrix.item(i, j) * 100 for i in range(10) for j in range(10) if i + j <= int(l))
-                            alle_linien[l] = {"ov": 100 - p_u, "un": p_u}
-                            
-                        st.session_state.letztes_spiel = {
-                            "liga_code": csv_code, "heim": heim_api, "ausw": ausw_api,
-                            "p1": p1, "px": px, "p2": p2, "p_btts": np.sum(prob_matrix[1:, 1:]) * 100,
-                            "exp_h": exp_h, "exp_a": exp_a, "alle_linien": alle_linien,
-                            "tor_linie": linie_live, "q1": q1_live, "qx": qx_live, "q2": q2_live,
-                            "q_over": q_ov_live, "q_under": q_un_live
-                        }
-                    else:
+                    elif typ != "fussball":
                         raw1, raw2 = 1/q1_auto, 1/q2_auto
                         overround = raw1 + raw2
                         p1_fair = min(max(((raw1 / overround) * 100) + impact_live, 2.0), 98.0)
                         p2_fair = 100.0 - p1_fair
-
                         st.divider()
                         st.subheader(f"📊 Live-Analyse: {heim_api} vs. {ausw_api}")
                         zeige_ergebnis(f"Sieg {heim_api}", p1_fair, q1_live, bankroll)
                         zeige_ergebnis(f"Sieg {ausw_api}", p2_fair, q2_live, bankroll)
-
                         if typ == "basket" and q_ov_list and q_un_list:
                             ro, ru = 1/q_ov_auto, 1/q_un_auto
                             po_fair = (ro / (ro + ru)) * 100
@@ -530,7 +362,7 @@ with tab_live:
         m2.metric("Beide treffen (Ja)", f"{ls['p_btts']:.1f}%")
 
         lin_dict = ls['alle_linien']
-        alle_wetten = [
+        alle_wetten = (
             {"name": f"Heimsieg ({ls['heim']})", "prob": ls['p1']},
             {"name": "Unentschieden (X)", "prob": ls['px']},
             {"name": f"Auswärtssieg ({ls['ausw']})", "prob": ls['p2']},
@@ -541,12 +373,12 @@ with tab_live:
             {"name": "Über 2,5 Tore", "prob": lin_dict.get(2.5).get("ov")},
             {"name": "Unter 2,5 Tore", "prob": lin_dict.get(2.5).get("un")},
             {"name": "Unter 3,5 Tore", "prob": lin_dict.get(3.5).get("un")},
-            {"name": "Unter 4,5 Tore", "prob": lin_dict.get(4.5).get("un")},
-        ]
-        alle_wetten.sort(key=lambda x: x.get("prob"), reverse=True)
+            {"name": "Unter 4,5 Tore", "prob": lin_dict.get(4.5).get("un")}
+        )
+        sortierte_wetten = sorted(alle_wetten, key=lambda x: x.get("prob"), reverse=True)
         
         st.markdown("### 🥇 Top-3 wahrscheinlichste Ereignisse in diesem Spiel")
-        for rang, item in enumerate(alle_wetten[:3], 1):
+        for rang, item in enumerate(sortierte_wetten[:3], 1):
             w_name = item.get("name")
             w_prob = item.get("prob")
             st.info(f"**Platz {rang}: {w_name}** — Wahrscheinlichkeit: **{w_prob:.1f}%** (Faire Quote: {100/w_prob:.2f})")
@@ -591,10 +423,10 @@ with tab_live:
         zeige_ergebnis(f"Auswärtssieg ({ls['ausw']})", ls['p2'], ls['q2'], bankroll)
 
         st.markdown("### 4. Wette in deine Liste übernehmen")
-        tipp_optionen = [
+        tipp_optionen = (
             f"1 ({ls['heim']})", "X (Unentschieden)", f"2 ({ls['ausw']})",
             "1X", "X2", f"Über {ls['tor_linie']}", f"Unter {ls['tor_linie']}"
-        ]
+        )
         tr1, tr2 = st.columns((2, 1))
         with tr1:
             auswahl_tipp = st.selectbox("Worauf hast du gewettet?", tipp_optionen)
@@ -673,7 +505,7 @@ with tab_tracker:
             d2.metric("Richtige Wetten", f"{siege} von {len(abgeschlossen)}")
             st.progress(quote_proz / 100.0)
 
-        df_show = pd.DataFrame(gefiltert)[["Datum", "Spiel", "Tipp", "Quote", "Ergebnis", "Status"]]
+        df_show = pd.DataFrame(gefiltert).loc[:, ("Datum", "Spiel", "Tipp", "Quote", "Ergebnis", "Status")]
         def farbe_zeile(row):
             if row["Status"] == "✅ Gewonnen":
                 return ["background-color: #d4edda; color: #155724"] * len(row)
@@ -685,8 +517,8 @@ with tab_tracker:
         with st.expander("✏️ Status bearbeiten oder Zeilen löschen", expanded=True):
             df_all = pd.DataFrame(st.session_state.wett_liste)
             edited_df = st.data_editor(
-                df_all[["Datum", "Spiel", "Tipp", "Quote", "Ergebnis", "Status"]],
-                column_config={"Status": st.column_config.SelectboxColumn("Status", options=["⏳ Offen", "✅ Gewonnen", "❌ Verloren"])},
+                df_all.loc[:, ("Datum", "Spiel", "Tipp", "Quote", "Ergebnis", "Status")],
+                column_config={"Status": st.column_config.SelectboxColumn("Status", options=("⏳ Offen", "✅ Gewonnen", "❌ Verloren"))},
                 num_rows="dynamic", hide_index=True, use_container_width=True
             )
             if len(edited_df) != len(st.session_state.wett_liste):
