@@ -53,6 +53,40 @@ CSV_ZUORDNUNG = {
     "soccer_greece_super_league": "G1",
     "soccer_spl": "SC0"
 }
+
+# Anfang des Liga-Schlüssels der Odds API -> Land
+LAENDER = {
+    "fussball": {
+        "argentina": "Argentinien", "australia": "Australien", "austria": "Österreich", "belgium": "Belgien",
+        "brazil": "Brasilien", "chile": "Chile", "china": "China", "denmark": "Dänemark",
+        "england": "England", "epl": "England", "efl": "England", "fa_cup": "England",
+        "finland": "Finnland", "france": "Frankreich", "germany": "Deutschland", "greece": "Griechenland",
+        "italy": "Italien", "japan": "Japan", "korea": "Südkorea", "league_of_ireland": "Irland",
+        "mexico": "Mexiko", "netherlands": "Niederlande", "norway": "Norwegen", "poland": "Polen",
+        "portugal": "Portugal", "russia": "Russland", "saudi_arabia": "Saudi-Arabien", "spain": "Spanien",
+        "spl": "Schottland", "sweden": "Schweden", "switzerland": "Schweiz", "turkey": "Türkei", "usa": "USA",
+        "uefa": "International", "fifa": "International", "conmebol": "International",
+        "concacaf": "International", "africa": "International"
+    },
+    "basket": {
+        "nba": "USA", "wnba": "USA", "ncaab": "USA", "wncaab": "USA",
+        "nbl": "Australien", "euroleague": "International"
+    },
+    "tennis": {"atp": "Herren (ATP)", "wta": "Damen (WTA)"}
+}
+
+def finde_land(key, typ):
+    rest = key.split("_", 1)[-1]
+    for anfang, land in LAENDER[typ].items():
+        if rest == anfang or rest.startswith(anfang + "_"):
+            return land
+    return "Weitere"
+
+def land_sortierung(land):
+    # Alphabetisch mit Umlauten, Sammelgruppen ans Ende
+    name = land.lower().replace("ä", "a").replace("ö", "o").replace("ü", "u")
+    return (land in ("International", "Weitere"), name)
+
 @st.cache_data(ttl=3600)
 def lade_alle_verfuegbaren_ligen(api_key):
     if not api_key:
@@ -67,13 +101,18 @@ def lade_alle_verfuegbaren_ligen(api_key):
             gruppe = item.get("group", "")
             key = item.get("key", "")
             titel = item.get("title", key)
+            if item.get("has_outrights"):
+                continue  # reine Turniersieger-Wetten ohne Einzelspiele
             if gruppe == "Soccer" or "soccer_" in key:
-                ergebnis[f"⚽ {titel}"] = (key, CSV_ZUORDNUNG.get(key, "MANUELL"), "fussball")
+                sport, typ, csv_code = "⚽ Fußball", "fussball", CSV_ZUORDNUNG.get(key, "MANUELL")
             elif gruppe == "Basketball" or "basketball_" in key:
-                ergebnis[f"🏀 {titel}"] = (key, "BASKET", "basket")
+                sport, typ, csv_code = "🏀 Basketball", "basket", "BASKET"
             elif gruppe == "Tennis" or "tennis_" in key:
-                ergebnis[f"🎾 {titel}"] = (key, "TENNIS", "tennis")
-        return dict(sorted(ergebnis.items()))
+                sport, typ, csv_code = "🎾 Tennis", "tennis", "TENNIS"
+            else:
+                continue
+            ergebnis.setdefault(sport, dict()).setdefault(finde_land(key, typ), dict())[titel] = (key, csv_code, typ)
+        return ergebnis
     except Exception:
         return dict()
 
@@ -231,16 +270,26 @@ with tab_live:
         if not alle_ligen:
             st.error("Ligen konnten nicht geladen werden. Bitte prüfe deinen Odds API Key.")
         else:
-            st.caption(f"✅ {len(alle_ligen)} aktive Ligen & Turniere weltweit geladen (einfach im Feld tippen zum Suchen!):")
-            gew_liga = st.selectbox("1. Sportart & Liga wählen:", list(alle_ligen.keys()))
-            sport_key, csv_code, typ = alle_ligen[gew_liga]
+            anzahl_ligen = sum(len(ligen) for laender in alle_ligen.values() for ligen in laender.values())
+            st.caption(f"✅ {anzahl_ligen} aktive Ligen & Turniere weltweit geladen:")
+            sc1, sc2 = st.columns(2)
+            sportarten = [sp for sp in ("⚽ Fußball", "🏀 Basketball", "🎾 Tennis") if sp in alle_ligen]
+            gew_sport = sc1.selectbox("1. Sportart wählen:", sportarten)
+            laender = sorted(alle_ligen[gew_sport], key=land_sortierung)
+            gew_land = sc2.selectbox(
+                "2. Tour wählen:" if gew_sport == "🎾 Tennis" else "2. Land wählen:", laender,
+                index=laender.index("Deutschland") if "Deutschland" in laender else 0
+            )
+            ligen = alle_ligen[gew_sport][gew_land]
+            gew_liga = st.selectbox("3. Turnier wählen:" if gew_sport == "🎾 Tennis" else "3. Liga wählen:", sorted(ligen))
+            sport_key, csv_code, typ = ligen[gew_liga]
             spiele_liste = lade_live_spiele(sport_key, api_key)
 
             if not spiele_liste:
                 st.warning("Aktuell keine kommenden Spiele mit offenen Quoten in dieser Liga gefunden.")
             else:
                 spiel_namen = [f"{s['home_team']} vs. {s['away_team']} ({s['commence_time'][:10]})" for s in spiele_liste]
-                ausw_idx = st.selectbox("2. Kommendes Spiel anklicken:", range(len(spiel_namen)), format_func=lambda i: spiel_namen[i])
+                ausw_idx = st.selectbox("4. Kommendes Spiel anklicken:", range(len(spiel_namen)), format_func=lambda i: spiel_namen[i])
                 spiel = spiele_liste[ausw_idx]
 
                 heim_api = spiel['home_team']
@@ -332,6 +381,12 @@ with tab_live:
                             ratio = mkt_p1 / max(mkt_p1 + mkt_p2, 1.0)
                             exp_h = max(tot_goals * ratio, 0.3)
                             exp_a = max(tot_goals * (1 - ratio), 0.3)
+                        if hat_csv:
+                            basis = (f"📊 Berechnet aus Saisondaten (Tore, Schüsse) von **{h_match}** und **{a_match}**. "
+                                     "Beim Spielausgang zählen zur Hälfte die Buchmacher-Quoten mit.")
+                        else:
+                            basis = "⚠️ Keine Saisondaten gefunden: Die Werte sind nur aus den Buchmacher-Quoten abgeleitet."
+                        basis += f" Verletzungs- & News-Einfluss: {impact_live:+d}%."
                         faktor = impact_live / 100.0
                         if faktor < 0:
                             exp_h *= (1 + faktor)
@@ -349,7 +404,7 @@ with tab_live:
                             p_u = sum(prob_matrix.item(i, j) * 100 for i in range(10) for j in range(10) if i + j <= int(l))
                             alle_linien[l] = {"ov": 100 - p_u, "un": p_u}
                         st.session_state.letztes_spiel = {
-                            "liga_code": csv_code, "heim": heim_api, "ausw": ausw_api,
+                            "basis": basis, "liga_code": csv_code, "heim": heim_api, "ausw": ausw_api,
                             "p1": p1, "px": px, "p2": p2, "p_btts": np.sum(prob_matrix[1:, 1:]) * 100,
                             "exp_h": exp_h, "exp_a": exp_a, "alle_linien": alle_linien,
                             "tor_linie": linie_live, "q1": q1_live, "qx": qx_live, "q2": q2_live,
@@ -362,6 +417,8 @@ with tab_live:
                         p2_fair = 100.0 - p1_fair
                         st.divider()
                         st.subheader(f"📊 Live-Analyse: {heim_api} vs. {ausw_api}")
+                        st.caption("⚠️ Die Werte sind nur aus den Buchmacher-Quoten abgeleitet, ohne Form oder Bodenbelag. "
+                                   f"Dein Regler: {impact_live:+d}%.")
                         zeige_ergebnis(f"Sieg {heim_api}", p1_fair, q1_live, bankroll)
                         zeige_ergebnis(f"Sieg {ausw_api}", p2_fair, q2_live, bankroll)
                         if typ == "basket" and q_ov_list and q_un_list:
@@ -373,6 +430,7 @@ with tab_live:
         ls = st.session_state.letztes_spiel
         st.divider()
         st.subheader(f"📊 Ergebnis: {ls['heim']} vs. {ls['ausw']}")
+        st.caption(ls.get("basis", ""))
 
         m1, m2 = st.columns(2)
         m1.metric("Erwartete Tore", f"{ls['exp_h']:.2f} : {ls['exp_a']:.2f}")
@@ -484,6 +542,7 @@ with tab_manuell:
             p_u = sum(prob_matrix.item(i, j) * 100 for i in range(10) for j in range(10) if i + j <= int(l))
             alle_l[l] = {"ov": 100 - p_u, "un": p_u}
         st.session_state.letztes_spiel = {
+            "basis": "📊 Berechnet nur aus den eingegebenen Spielen und Toren.",
             "liga_code": "MANUELL", "heim": m_heim, "ausw": m_ausw,
             "p1": np.sum(np.tril(prob_matrix, -1))*100, "px": np.sum(np.diag(prob_matrix))*100, "p2": np.sum(np.triu(prob_matrix, 1))*100,
             "p_btts": np.sum(prob_matrix[1:, 1:])*100, "exp_h": exp_h, "exp_a": exp_a,
