@@ -415,7 +415,7 @@ with tab_tracker:
 
         st.dataframe(df_show.style.apply(farbe_zeile, axis=1), hide_index=True, use_container_width=True)
 
-             with st.expander("✏️ Ergebnisse, Status bearbeiten oder Zeilen löschen", expanded=True):
+        with st.expander("✏️ Ergebnisse, Status bearbeiten oder Zeilen löschen", expanded=True):
             st.caption("Tipp: Zum Löschen einer Zeile links vor dem Datum das Häkchen setzen und oben rechts auf den Mülleimer klicken.")
             df_all = pd.DataFrame(st.session_state.wett_liste)
             edited_df = st.data_editor(
