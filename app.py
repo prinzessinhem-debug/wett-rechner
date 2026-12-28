@@ -288,14 +288,27 @@ with tab_fussball:
         zeige_ergebnis(f"Auswärtssieg ({ls['ausw']})", ls['p2'], ls['q2'], bankroll)
 
         st.markdown("### 4. Wette in deine Liste übernehmen")
+        tipp_optionen = [
+            f"1 ({ls['heim']})", "X (Unentschieden)", f"2 ({ls['ausw']})",
+            "1X", "X2", f"Über {ls['tor_linie']}", f"Unter {ls['tor_linie']}"
+        ]
         tr1, tr2 = st.columns([2, 1])
         with tr1:
-            auswahl_tipp = st.selectbox("Worauf hast du gewettet?", [
-                f"1 ({ls['heim']})", "X (Unentschieden)", f"2 ({ls['ausw']})",
-                "1X", "X2", "Über 0.5", "Über 1.5", "Über 2.5", "Unter 2.5", "Unter 3.5", "Unter 4.5"
-            ])
+            auswahl_tipp = st.selectbox("Worauf hast du gewettet?", tipp_optionen)
+        
+        auto_quote_map = {
+            f"1 ({ls['heim']})": ls['q1'],
+            "X (Unentschieden)": ls['qx'],
+            f"2 ({ls['ausw']})": ls['q2'],
+            "1X": round(100 / max(ls['p1'] + ls['px'], 1.0), 2),
+            "X2": round(100 / max(ls['px'] + ls['p2'], 1.0), 2),
+            f"Über {ls['tor_linie']}": ls['q_over'],
+            f"Unter {ls['tor_linie']}": ls['q_under']
+        }
+        standard_q = float(auto_quote_map.get(auswahl_tipp, 1.70))
+
         with tr2:
-            gespielte_quote = st.number_input("Deine Quote:", 1.01, 50.0, 1.70, 0.05, key="tr_q")
+            gespielte_quote = st.number_input("Deine Quote:", 1.01, 50.0, value=standard_q, step=0.05, key=f"tr_q_{auswahl_tipp}_{standard_q}")
         if st.button("➕ Zu 'Meine Wetten' hinzufügen"):
             st.session_state.wett_liste.append({
                 "Datum": datetime.now().strftime("%d.%m.%Y"),
@@ -371,10 +384,8 @@ with tab_tracker:
                         gewonnen = (
                             (t.startswith("1 (") and hg > ag) or (t.startswith("X") and hg == ag) or
                             (t.startswith("2 (") and ag > hg) or (t == "1X" and hg >= ag) or
-                            (t == "X2" and ag >= hg) or (t == "Über 0.5" and tot >= 1) or
-                            (t == "Über 1.5" and tot >= 2) or (t == "Über 2.5" and tot >= 3) or
-                            (t == "Unter 2.5" and tot <= 2) or (t == "Unter 3.5" and tot <= 3) or
-                            (t == "Unter 4.5" and tot <= 4)
+                            (t == "X2" and ag >= hg) or (t.startswith("Über ") and tot > float(t.split(" ")[1])) or
+                            (t.startswith("Unter ") and tot < float(t.split(" ")[1]))
                         )
                         w["Status"] = "✅ Gewonnen" if gewonnen else "❌ Verloren"
                 except Exception:
