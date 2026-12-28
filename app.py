@@ -2,8 +2,12 @@ import streamlit as st
 import pandas as pd
 import numpy as np
 from scipy.stats import poisson, norm
+from datetime import datetime
 
-st.set_page_config(page_title="Betano Multi-Sport Profi-Rechner", page_icon="🏆", layout="centered")
+st.set_page_config(page_title="Betano Multi-Sport Profi-Cockpit", page_icon="🏆", layout="centered")
+
+if "wett_liste" not in st.session_state:
+    st.session_state.wett_liste = []
 
 def zeige_ergebnis(titel, prob, quote, bankroll):
     faire_quote = 100 / prob if prob > 0 else 99.0
@@ -56,12 +60,15 @@ LIGEN = {
     "Schottland - Premiership": "SC0"
 }
 
-@st.cache_data(ttl=3600)
-def lade_liga_daten(liga_code):
+@st.cache_data(ttl=1800)
+def lade_rohe_tabelle(liga_code):
     domain = "https://football-data.co.uk"
     pfad = f"/mmz4281/2627/{liga_code}.csv"
-    df = pd.read_csv(domain + pfad)
-    
+    return pd.read_csv(domain + pfad)
+
+@st.cache_data(ttl=3600)
+def lade_liga_daten(liga_code):
+    df = lade_rohe_tabelle(liga_code)
     hat_schuesse = 'HST' in df.columns and 'AST' in df.columns
     spalten = ['HomeTeam', 'AwayTeam', 'FTHG', 'FTAG'] + (['HST', 'AST'] if hat_schuesse else [])
     df = df[spalten].dropna()
@@ -110,7 +117,7 @@ def lade_liga_daten(liga_code):
     return stats, avg_home, avg_away, teams, hat_schuesse
 
 def dixon_coles_matrix(exp_h, exp_a, rho=-0.08):
-    matrix = np.outer(poisson.pmf(range(9), exp_h), poisson.pmf(range(9), exp_a))
+    matrix = np.outer(poisson.pmf(range(10), exp_h), poisson.pmf(range(10), exp_a))
     matrix[0, 0] *= max(0, 1 - exp_h * exp_a * rho)
     matrix[0, 1] *= max(0, 1 + exp_h * rho)
     matrix[1, 0] *= max(0, 1 + exp_a * rho)
@@ -118,28 +125,30 @@ def dixon_coles_matrix(exp_h, exp_a, rho=-0.08):
     matrix /= np.sum(matrix)
     return matrix
 
-st.title("🏆 Multi-Sport Wettanalyse-Tool")
-st.caption("Fußball (Alle Ligen weltweit) • Tennis (Alle Touren) • Basketball (Alle Ligen)")
-
+st.title("🏆 Multi-Sport Wettanalyse-Cockpit")
 bankroll = st.number_input("💰 Dein Wett-Guthaben / Bankroll (€):", min_value=10.0, value=100.0, step=10.0)
 
-tab_fussball, tab_tennis, tab_basket = st.tabs(["⚽ Fußball", "🎾 Tennis (Alle Touren)", "🏀 Basketball (Alle Ligen)"])
+tab_fussball, tab_tennis, tab_basket, tab_tracker = st.tabs([
+    "⚽ Fußball", "🎾 Tennis", "🏀 Basketball", f"📋 Meine Wetten ({len(st.session_state.wett_liste)})"
+])
 
 with tab_fussball:
     liga_name = st.selectbox("1. Liga auswählen:", list(LIGEN.keys()))
     liga_code = LIGEN[liga_name]
 
     if liga_code == "MANUELL":
-        st.info("Tipp: Klicke bei Betano auf das kleine **Statistik-Symbol** rechts neben dem Spiel und trage die Ø Tore pro Spiel ein.")
+        st.info("Tippe einfach die **3 Zahlen aus der Betano-Tabelle** ein (Spiele, Tore geschossen, Tore kassiert) – das Tool rechnet den Schnitt selbst!")
         mc1, mc2 = st.columns(2)
         with mc1:
-            heimteam = st.text_input("Heimteam (links/oben):", value="Olympic Azzaweya")
-            h_tore_fuer = st.number_input("Ø Geschossene Tore (Heim):", 0.1, 6.0, 1.60, 0.1)
-            h_tore_gegen = st.number_input("Ø Kassierte Tore (Heim):", 0.1, 6.0, 0.80, 0.1)
+            heimteam = st.text_input("Heimteam (links/oben):", value="Doma United FC")
+            h_spiele = st.number_input("Spiele (Heim):", 1, 60, 18, 1)
+            h_tore_f = st.number_input("Tore geschossen (Heim):", 0, 200, 21, 1)
+            h_tore_g = st.number_input("Tore kassiert (Heim):", 0, 200, 21, 1)
         with mc2:
-            auswaertsteam = st.text_input("Auswärtsteam (rechts/unten):", value="Al Madina")
-            a_tore_fuer = st.number_input("Ø Geschossene Tore (Auswärts):", 0.1, 6.0, 1.00, 0.1)
-            a_tore_gegen = st.number_input("Ø Kassierte Tore (Auswärts):", 0.1, 6.0, 1.40, 0.1)
+            auswaertsteam = st.text_input("Auswärtsteam (rechts/unten):", value="Shooting Stars")
+            a_spiele = st.number_input("Spiele (Auswärts):", 1, 60, 18, 1)
+            a_tore_f = st.number_input("Tore geschossen (Auswärts):", 0, 200, 21, 1)
+            a_tore_g = st.number_input("Tore kassiert (Auswärts):", 0, 200, 21, 1)
         hat_schuesse = False
     else:
         stats, avg_h, avg_a, teams, hat_schuesse = lade_liga_daten(liga_code)
@@ -152,20 +161,21 @@ with tab_fussball:
     st.subheader("2. Betano-Quoten eingeben")
     q_col1, q_col2, q_col3 = st.columns(3)
     with q_col1:
-        q1 = st.number_input("Quote 1 (Heim)", min_value=1.01, value=1.70, step=0.05)
+        q1 = st.number_input("Quote 1 (Heim)", 1.01, 50.0, 1.70, 0.05)
     with q_col2:
-        qx = st.number_input("Quote X (Unent.)", min_value=1.01, value=3.40, step=0.05)
+        qx = st.number_input("Quote X (Unent.)", 1.01, 50.0, 3.40, 0.05)
     with q_col3:
-        q2 = st.number_input("Quote 2 (Auswärts)", min_value=1.01, value=4.40, step=0.05)
+        q2 = st.number_input("Quote 2 (Auswärts)", 1.01, 50.0, 4.40, 0.05)
 
-    t_col1, t_col2 = st.columns(2)
+    t_col1, t_col2, t_col3 = st.columns(3)
     with t_col1:
-        q_over = st.number_input("Quote Über 2,5 Tore", min_value=1.01, value=1.85, step=0.05)
+        tor_linie = st.selectbox("Über/Unter Linie:", [0.5, 1.5, 2.5, 3.5, 4.5, 5.5], index=2)
     with t_col2:
-        q_under = st.number_input("Quote Unter 2,5 Tore", min_value=1.01, value=1.95, step=0.05)
+        q_over = st.number_input(f"Quote Über {tor_linie}", 1.01, 50.0, 1.85, 0.05)
+    with t_col3:
+        q_under = st.number_input(f"Quote Unter {tor_linie}", 1.01, 50.0, 1.95, 0.05)
 
-    st.subheader("3. News, Verletzungen & Sperren")
-    news_text_f = st.text_input("Notiz Fußball (optional):", placeholder="z.B. Top-Stürmer verletzt, Rotation...")
+    news_text_f = st.text_input("News / Ausfälle (optional):", placeholder="z.B. Top-Stürmer verletzt...")
     news_impact_f = st.slider("Auswirkung auf Spielstärke (%):", -25, 25, 0, 5, key="f_slider")
 
     if st.button("🚀 Fußball-Analyse berechnen", type="primary", use_container_width=True):
@@ -173,8 +183,8 @@ with tab_fussball:
             st.error("Bitte wähle zwei unterschiedliche Teams aus!")
         else:
             if liga_code == "MANUELL":
-                exp_h = ((h_tore_fuer + a_tore_gegen) / 2.0) * 1.10
-                exp_a = ((a_tore_fuer + h_tore_gegen) / 2.0) * 0.90
+                exp_h = max((((h_tore_f / h_spiele) + (a_tore_g / a_spiele)) / 2.0) * 1.10, 0.15)
+                exp_a = max((((a_tore_f / a_spiele) + (h_tore_g / h_spiele)) / 2.0) * 0.90, 0.15)
             else:
                 exp_h = stats[heimteam]['att_h'] * stats[auswaertsteam]['def_a'] * avg_h
                 exp_a = stats[auswaertsteam]['att_a'] * stats[heimteam]['def_h'] * avg_a
@@ -189,140 +199,208 @@ with tab_fussball:
             p1 = np.sum(np.tril(prob_matrix, -1)) * 100
             px = np.sum(np.diag(prob_matrix)) * 100
             p2 = np.sum(np.triu(prob_matrix, 1)) * 100
-            
-            p_under25 = sum(prob_matrix[i, j] * 100 for i in range(9) for j in range(9) if i + j <= 2)
-            p_over25 = 100 - p_under25
             p_btts = np.sum(prob_matrix[1:, 1:]) * 100
-            
-            st.divider()
-            st.subheader(f"📊 Ergebnis: {heimteam} vs. {auswaertsteam}")
-            m1, m2, m3 = st.columns(3)
-            m1.metric("Erwartete Tore", f"{exp_h:.2f} : {exp_a:.2f}")
-            m2.metric("Beide treffen (Ja)", f"{p_btts:.1f}%")
-            m3.metric("Daten-Modus", "Tore + Schüsse (xG)" if hat_schuesse else "Manuell / Tore")
-            
-            if news_text_f:
-                st.info(f"📰 News ({news_impact_f:+}%): {news_text_f}")
-                
-            st.markdown("### 1. Spielausgang (1X2)")
-            zeige_ergebnis(f"Heimsieg ({heimteam})", p1, q1, bankroll)
-            zeige_ergebnis("Unentschieden (X)", px, qx, bankroll)
-            zeige_ergebnis(f"Auswärtssieg ({auswaertsteam})", p2, q2, bankroll)
-            
-            st.markdown("### 2. Tor-Wetten (Über / Unter 2,5)")
-            zeige_ergebnis("Über 2,5 Tore", p_over25, q_over, bankroll)
-            zeige_ergebnis("Unter 2,5 Tore", p_under25, q_under, bankroll)
+
+            alle_linien = {}
+            for linie in [0.5, 1.5, 2.5, 3.5, 4.5, 5.5]:
+                max_tore = int(linie)
+                p_u = sum(prob_matrix[i, j] * 100 for i in range(10) for j in range(10) if i + j <= max_tore)
+                alle_linien[linie] = (100 - p_u, p_u)
+
+            st.session_state.letztes_spiel = {
+                "liga_code": liga_code, "heim": heimteam, "ausw": auswaertsteam,
+                "p1": p1, "px": px, "p2": p2, "p_btts": p_btts,
+                "exp_h": exp_h, "exp_a": exp_a, "alle_linien": alle_linien,
+                "tor_linie": tor_linie, "q1": q1, "qx": qx, "q2": q2,
+                "q_over": q_over, "q_under": q_under
+            }
+
+    if "letztes_spiel" in st.session_state:
+        ls = st.session_state.letztes_spiel
+        st.divider()
+        st.subheader(f"📊 Ergebnis: {ls['heim']} vs. {ls['ausw']}")
+        
+        m1, m2 = st.columns(2)
+        m1.metric("Erwartete Tore", f"{ls['exp_h']:.2f} : {ls['exp_a']:.2f}")
+        m2.metric("Beide treffen (Ja)", f"{ls['p_btts']:.1f}%")
+
+        alle_wetten = [
+            (f"Heimsieg ({ls['heim']})", ls['p1']),
+            ("Unentschieden (X)", ls['px']),
+            (f"Auswärtssieg ({ls['ausw']})", ls['p2']),
+            (f"Doppelte Chance 1X ({ls['heim']} oder X)", ls['p1'] + ls['px']),
+            (f"Doppelte Chance X2 (X oder {ls['ausw']})", ls['px'] + ls['p2']),
+            ("Über 0,5 Tore", ls['alle_linien'][0.5][0]),
+            ("Über 1,5 Tore", ls['alle_linien'][1.5][0]),
+            ("Über 2,5 Tore", ls['alle_linien'][2.5][0]),
+            ("Unter 2,5 Tore", ls['alle_linien'][2.5][1]),
+            ("Unter 3,5 Tore", ls['alle_linien'][3.5][1]),
+            ("Unter 4,5 Tore", ls['alle_linien'][4.5][1]),
+        ]
+        alle_wetten.sort(key=lambda x: x[1], reverse=True)
+        
+        st.markdown("### 🥇 Top-3 wahrscheinlichste Ereignisse in diesem Spiel")
+        for rang, (w_name, w_prob) in enumerate(alle_wetten[:3], 1):
+            st.info(f"**Platz {rang}: {w_name}** — Wahrscheinlichkeit: **{w_prob:.1f}%** (Faire Quote: {100/w_prob:.2f})")
+
+        st.markdown("### 2. Alle Über / Unter Tor-Linien im Überblick")
+        df_linien = pd.DataFrame([
+            {"Linie": f"{l} Tore", "Über %": f"{vals[0]:.1f}%", "Faire Quote Über": f"{100/max(vals[0],0.1):.2f}",
+             "Unter %": f"{vals[1]:.1f}%", "Faire Quote Unter": f"{100/max(vals[1],0.1):.2f}"}
+            for l, vals in ls['alle_linien'].items()
+        ])
+        st.dataframe(df_linien, hide_index=True, use_container_width=True)
+
+        st.markdown("### 3. Deine ausgewählten Quoten im Ampel-Check")
+        zeige_ergebnis(f"Heimsieg ({ls['heim']})", ls['p1'], ls['q1'], bankroll)
+        zeige_ergebnis("Unentschieden (X)", ls['px'], ls['qx'], bankroll)
+        zeige_ergebnis(f"Auswärtssieg ({ls['ausw']})", ls['p2'], ls['q2'], bankroll)
+        p_ov_sel, p_un_sel = ls['alle_linien'][ls['tor_linie']]
+        zeige_ergebnis(f"Über {ls['tor_linie']} Tore", p_ov_sel, ls['q_over'], bankroll)
+        zeige_ergebnis(f"Unter {ls['tor_linie']} Tore", p_un_sel, ls['q_under'], bankroll)
+
+        st.markdown("### 4. Wette in deine Liste übernehmen")
+        tr1, tr2 = st.columns([2, 1])
+        with tr1:
+            auswahl_tipp = st.selectbox("Worauf hast du gewettet?", [
+                f"1 ({ls['heim']})", "X (Unentschieden)", f"2 ({ls['ausw']})",
+                "1X", "X2", "Über 0.5", "Über 1.5", "Über 2.5", "Unter 2.5", "Unter 3.5", "Unter 4.5"
+            ])
+        with tr2:
+            gespielte_quote = st.number_input("Deine Quote:", 1.01, 50.0, 1.70, 0.05, key="tr_q")
+        if st.button("➕ Zu 'Meine Wetten' hinzufügen"):
+            st.session_state.wett_liste.append({
+                "Datum": datetime.now().strftime("%d.%m.%Y"),
+                "LigaCode": ls['liga_code'],
+                "Spiel": f"{ls['heim']} vs {ls['ausw']}",
+                "Heim": ls['heim'], "Ausw": ls['ausw'],
+                "Tipp": auswahl_tipp, "Quote": gespielte_quote,
+                "Ergebnis": "Offen", "Status": "⏳ Offen"
+            })
+            st.success("Gespeichert! Oben im Tab '📋 Meine Wetten' kannst du sie verfolgen.")
 
 with tab_tennis:
-    st.info("Funktioniert für **alle** Turniere bei Betano (ATP, WTA, Challenger, ITF, Grand Slams).")
-    tour = st.selectbox("Turnier-Kategorie & Belag:", [
-        "Hartplatz (Hardcourt) - ATP / WTA / Challenger / ITF",
-        "Sandplatz (Clay) - ATP / WTA / Challenger / ITF",
-        "Rasen (Grass) - ATP / WTA / Challenger",
-        "Halle (Indoor Hard) - ATP / WTA / Challenger"
-    ])
-    
+    st.info("Funktioniert für **alle** Turniere bei Betano (ATP, WTA, Challenger, ITF).")
     tc1, tc2 = st.columns(2)
     with tc1:
-        sp1_name = st.text_input("Spieler/in 1 (links/oben):", value="Spieler 1")
-        sp1_win_belag = st.slider("Siegquote % auf diesem Belag:", 0, 100, 65, key="t_b1")
-        sp1_form10 = st.slider("Siege aus letzten 10 Spielen:", 0, 10, 7, key="t_f1")
-        sp1_quote = st.number_input("Betano Quote Spieler 1:", min_value=1.01, value=1.65, step=0.05)
-        
+        sp1_name = st.text_input("Spieler/in 1:", value="Spieler 1")
+        sp1_win_belag = st.slider("Siegquote % Belag:", 0, 100, 65, key="t_b1")
+        sp1_form10 = st.slider("Siege letzte 10:", 0, 10, 7, key="t_f1")
+        sp1_quote = st.number_input("Quote Spieler 1:", 1.01, 50.0, 1.65, 0.05)
     with tc2:
-        sp2_name = st.text_input("Spieler/in 2 (rechts/unten):", value="Spieler 2")
-        sp2_win_belag = st.slider("Siegquote % auf diesem Belag:", 0, 100, 50, key="t_b2")
-        sp2_form10 = st.slider("Siege aus letzten 10 Spielen:", 0, 10, 5, key="t_f2")
-        sp2_quote = st.number_input("Betano Quote Spieler 2:", min_value=1.01, value=2.20, step=0.05)
-
-    news_text_t = st.text_input("Tennis-News / Fitness (optional):", placeholder="z.B. Gestern 3-Satz-Match, angeschlagen...")
+        sp2_name = st.text_input("Spieler/in 2:", value="Spieler 2")
+        sp2_win_belag = st.slider("Siegquote % Belag:", 0, 100, 50, key="t_b2")
+        sp2_form10 = st.slider("Siege letzte 10:", 0, 10, 5, key="t_f2")
+        sp2_quote = st.number_input("Quote Spieler 2:", 1.01, 50.0, 2.20, 0.05)
     news_impact_t = st.slider("Fitness- / News-Einfluss (%):", -25, 25, 0, 5, key="t_slider")
-
     if st.button("🎾 Tennis-Analyse berechnen", type="primary", use_container_width=True):
-        power1 = min(max(0.6 * (sp1_win_belag / 100.0) + 0.4 * (sp1_form10 / 10.0), 0.05), 0.95)
-        power2 = min(max(0.6 * (sp2_win_belag / 100.0) + 0.4 * (sp2_form10 / 10.0), 0.05), 0.95)
-        
-        p_sp1 = (power1 - power1 * power2) / (power1 + power2 - 2 * power1 * power2) * 100
-        p_sp1 = min(max(p_sp1 + news_impact_t, 2.0), 98.0)
-        p_sp2 = 100.0 - p_sp1
-        
-        p_set1 = (p_sp1 / 100.0) ** 0.72
-        p_2_0_sp1 = (p_set1 ** 2) * 100
-        p_2_0_sp2 = ((1 - p_set1) ** 2) * 100
-        p_3_saetze = 100 - p_2_0_sp1 - p_2_0_sp2
-
-        st.divider()
-        st.subheader(f"🎾 Ergebnis: {sp1_name} vs. {sp2_name}")
-        m1, m2, m3 = st.columns(3)
-        m1.metric(f"2:0 Sätze ({sp1_name})", f"{p_2_0_sp1:.1f}%")
-        m2.metric("3 Sätze (Über 2,5 Sätze)", f"{p_3_saetze:.1f}%")
-        m3.metric(f"2:0 Sätze ({sp2_name})", f"{p_2_0_sp2:.1f}%")
-        
-        if news_text_t:
-            st.info(f"📰 Info ({news_impact_t:+}%): {news_text_t}")
+        p1_t = min(max(0.6 * (sp1_win_belag / 100.0) + 0.4 * (sp1_form10 / 10.0), 0.05), 0.95)
+        p2_t = min(max(0.6 * (sp2_win_belag / 100.0) + 0.4 * (sp2_form10 / 10.0), 0.05), 0.95)
+        p_sp1 = min(max(((p1_t - p1_t * p2_t) / (p1_t + p2_t - 2 * p1_t * p2_t) * 100) + news_impact_t, 2.0), 98.0)
         zeige_ergebnis(f"Sieg {sp1_name}", p_sp1, sp1_quote, bankroll)
-        zeige_ergebnis(f"Sieg {sp2_name}", p_sp2, sp2_quote, bankroll)
+        zeige_ergebnis(f"Sieg {sp2_name}", 100.0 - p_sp1, sp2_quote, bankroll)
 
 with tab_basket:
-    st.info("Funktioniert für **alle** Basketball-Ligen bei Betano (NBA, EuroLeague, BBL, Spanien, Türkei usw.).")
+    st.info("Funktioniert für **alle** Basketball-Ligen bei Betano.")
     bc1, bc2 = st.columns(2)
     with bc1:
-        b_heim = st.text_input("Heimteam (links/oben):", value="Heimteam")
-        h_pts_for = st.number_input("Ø Erzielte Punkte (Heim):", 40.0, 150.0, 88.0, 0.5)
-        h_pts_ag = st.number_input("Ø Kassierte Punkte (Heim):", 40.0, 150.0, 82.0, 0.5)
-        b_q1 = st.number_input("Betano Sieg-Quote Heim (inkl. VL):", 1.01, 50.0, 1.60, 0.05)
-        
+        b_heim = st.text_input("Heimteam:", value="Heimteam")
+        h_pts_for = st.number_input("Ø Punkte Heim:", 40.0, 150.0, 88.0, 0.5)
+        h_pts_ag = st.number_input("Ø Gegenpunkte Heim:", 40.0, 150.0, 82.0, 0.5)
+        b_q1 = st.number_input("Quote Heim:", 1.01, 50.0, 1.60, 0.05)
     with bc2:
-        b_ausw = st.text_input("Auswärtsteam (rechts/unten):", value="Auswärtsteam")
-        a_pts_for = st.number_input("Ø Erzielte Punkte (Auswärts):", 40.0, 150.0, 84.0, 0.5)
-        a_pts_ag = st.number_input("Ø Kassierte Punkte (Auswärts):", 40.0, 150.0, 85.0, 0.5)
-        b_q2 = st.number_input("Betano Sieg-Quote Auswärts (inkl. VL):", 1.01, 50.0, 2.30, 0.05)
-
-    st.subheader("Gesamtpunkte (Über / Unter) & News")
-    bp1, bp2, bp3 = st.columns(3)
-    with bp1:
-        line_pts = st.number_input("Betano Punkte-Linie:", 100.0, 280.0, 169.5, 0.5)
-    with bp2:
-        b_q_over = st.number_input("Quote Über Punkte:", 1.01, 20.0, 1.85, 0.05)
-    with bp3:
-        b_q_under = st.number_input("Quote Unter Punkte:", 1.01, 20.0, 1.90, 0.05)
-
-    news_text_b = st.text_input("Basketball-News / Ausfälle (optional):", placeholder="z.B. Top-Scorer verletzt...")
-    news_impact_b = st.slider("Punkte-Anpassung (Heim vs. Auswärts):", -15, 15, 0, 1, key="b_slider")
-
+        b_ausw = st.text_input("Auswärtsteam:", value="Auswärtsteam")
+        a_pts_for = st.number_input("Ø Punkte Auswärts:", 40.0, 150.0, 84.0, 0.5)
+        a_pts_ag = st.number_input("Ø Gegenpunkte Auswärts:", 40.0, 150.0, 85.0, 0.5)
+        b_q2 = st.number_input("Quote Auswärts:", 1.01, 50.0, 2.30, 0.05)
+    line_pts = st.number_input("Punkte-Linie:", 100.0, 280.0, 169.5, 0.5)
+    b_q_over = st.number_input("Quote Über Punkte:", 1.01, 20.0, 1.85, 0.05)
+    b_q_under = st.number_input("Quote Unter Punkte:", 1.01, 20.0, 1.90, 0.05)
     if st.button("🏀 Basketball-Analyse berechnen", type="primary", use_container_width=True):
-        exp_pts_h = ((h_pts_for + a_pts_ag) / 2.0) + 1.5
-        exp_pts_a = ((a_pts_for + h_pts_ag) / 2.0) - 1.0
+        exp_h_b = ((h_pts_for + a_pts_ag) / 2.0) + 1.5
+        exp_a_b = ((a_pts_for + h_pts_ag) / 2.0) - 1.0
+        prob_bh = norm.cdf((exp_h_b - exp_a_b) / 11.5) * 100
+        prob_bo = (1.0 - norm.cdf((line_pts - (exp_h_b + exp_a_b)) / 14.5)) * 100
+        zeige_ergebnis(f"Sieg {b_heim}", prob_bh, b_q1, bankroll)
+        zeige_ergebnis(f"Sieg {b_ausw}", 100.0 - prob_bh, b_q2, bankroll)
+        zeige_ergebnis(f"Über {line_pts} Punkte", prob_bo, b_q_over, bankroll)
+        zeige_ergebnis(f"Unter {line_pts} Punkte", 100.0 - prob_bo, b_q_under, bankroll)
+
+with tab_tracker:
+    st.subheader("📊 Dein Wett-Dashboard & Trefferquote")
+    
+    if st.button("🔄 Ergebnisse für europäische Ligen automatisch prüfen", type="primary"):
+        for w in st.session_state.wett_liste:
+            if w["LigaCode"] != "MANUELL" and w["Status"] == "⏳ Offen":
+                try:
+                    df_res = lade_rohe_tabelle(w["LigaCode"]).dropna(subset=['FTHG', 'FTAG'])
+                    match = df_res[(df_res['HomeTeam'] == w['Heim']) & (df_res['AwayTeam'] == w['Ausw'])]
+                    if len(match) > 0:
+                        hg, ag = int(match.iloc[-1]['FTHG']), int(match.iloc[-1]['FTAG'])
+                        w["Ergebnis"] = f"{hg}:{ag}"
+                        tot = hg + ag
+                        t = w["Tipp"]
+                        gewonnen = (
+                            (t.startswith("1 (") and hg > ag) or (t.startswith("X") and hg == ag) or
+                            (t.startswith("2 (") and ag > hg) or (t == "1X" and hg >= ag) or
+                            (t == "X2" and ag >= hg) or (t == "Über 0.5" and tot >= 1) or
+                            (t == "Über 1.5" and tot >= 2) or (t == "Über 2.5" and tot >= 3) or
+                            (t == "Unter 2.5" and tot <= 2) or (t == "Unter 3.5" and tot <= 3) or
+                            (t == "Unter 4.5" and tot <= 4)
+                        )
+                        w["Status"] = "✅ Gewonnen" if gewonnen else "❌ Verloren"
+                except Exception:
+                    pass
+        st.rerun()
+
+    if len(st.session_state.wett_liste) == 0:
+        st.info("Noch keine Wetten gespeichert. Berechne ein Spiel im Fußball-Tab und klicke unten auf 'Zu Meine Wetten hinzufügen'.")
+    else:
+        # Datums-Filter
+        alle_daten = ["Alle Daten"] + sorted(list(set(w["Datum"] for w in st.session_state.wett_liste)), reverse=True)
+        gew_datum = st.selectbox("📅 Nach Datum filtern:", alle_daten)
         
-        if news_impact_b < 0:
-            exp_pts_h += news_impact_b
-        elif news_impact_b > 0:
-            exp_pts_a -= news_impact_b
+        gefiltert = [w for w in st.session_state.wett_liste if gew_datum == "Alle Daten" or w["Datum"] == gew_datum]
+        
+        # Treffer-Dashboard berechnen
+        abgeschlossen = [w for w in gefiltert if w["Status"] in ["✅ Gewonnen", "❌ Verloren"]]
+        if abgeschlossen:
+            siege = sum(1 for w in abgeschlossen if w["Status"] == "✅ Gewonnen")
+            quote_proz = (siege / len(abgeschlossen)) * 100
+            avg_quote = np.mean([w["Quote"] for w in abgeschlossen if w["Status"] == "✅ Gewonnen"]) if siege > 0 else 0.0
             
-        exp_diff = exp_pts_h - exp_pts_a
-        exp_total = exp_pts_h + exp_pts_a
-        
-        prob_b_heim = norm.cdf(exp_diff / 11.5) * 100
-        prob_b_ausw = 100.0 - prob_b_heim
-        prob_b_over = (1.0 - norm.cdf((line_pts - exp_total) / 14.5)) * 100
-        prob_b_under = 100.0 - prob_b_over
+            d1, d2, d3 = st.columns(3)
+            d1.metric("Trefferquote", f"{quote_proz:.1f}%")
+            d2.metric("Richtige Wetten", f"{siege} von {len(abgeschlossen)}")
+            d3.metric("Ø Gewinn-Quote", f"{avg_quote:.2f}")
+            st.progress(quote_proz / 100.0)
+        else:
+            st.caption("Setze mindestens eine Wette auf '✅ Gewonnen' oder '❌ Verloren', um deine Trefferquote zu sehen.")
 
-        st.divider()
-        st.subheader(f"🏀 Ergebnis: {b_heim} vs. {b_ausw}")
-        m1, m2, m3 = st.columns(3)
-        m1.metric("Erwartetes Ergebnis", f"{exp_pts_h:.1f} : {exp_pts_a:.1f}")
-        m2.metric("Erwartete Gesamtpunkte", f"{exp_total:.1f} Pkt")
-
-        m3.metric("Erwarteter Vorsprung", f"{b_heim if exp_diff >= 0 else b_ausw} +{abs(exp_diff):.1f}")
+        # Farbig markierte Vorschau-Tabelle (Grün = Gewonnen, Rot = Verloren)
+        st.markdown("### Farbliche Übersicht (Grün = Richtig)")
+        df_show = pd.DataFrame(gefiltert)[["Datum", "Spiel", "Tipp", "Quote", "Ergebnis", "Status"]]
         
-        if news_text_b:
-            st.info(f"📰 News ({news_impact_b:+} Pkt): {news_text_b}")
-            
-        st.markdown("### 1. Spielsieger (inkl. Verlängerung)")
-        zeige_ergebnis(f"Sieg {b_heim}", prob_b_heim, b_q1, bankroll)
-        zeige_ergebnis(f"Sieg {b_ausw}", prob_b_ausw, b_q2, bankroll)
-        
-        st.markdown(f"### 2. Gesamtpunkte (Linie: {line_pts})")
-        zeige_ergebnis(f"Über {line_pts} Punkte", prob_b_over, b_q_over, bankroll)
-        zeige_ergebnis(f"Unter {line_pts} Punkte", prob_b_under, b_q_under, bankroll)
+        def farbe_zeile(row):
+            if row["Status"] == "✅ Gewonnen":
+                return ["background-color: #d4edda; color: #155724"] * len(row)
+            elif row["Status"] == "❌ Verloren":
+                return ["background-color: #f8d7da; color: #721c24"] * len(row)
+            return [""] * len(row)
 
+        st.dataframe(df_show.style.apply(farbe_zeile, axis=1), hide_index=True, use_container_width=True)
+
+        # Bearbeitungs-Tabelle (um Status & Ergebnis anzuklicken)
+        with st.expander("✏️ Ergebnisse oder Status manuell anklicken / bearbeiten"):
+            df_all = pd.DataFrame(st.session_state.wett_liste)
+            edited_df = st.data_editor(
+                df_all[["Datum", "Spiel", "Tipp", "Quote", "Ergebnis", "Status"]],
+                column_config={"Status": st.column_config.SelectboxColumn("Status", options=["⏳ Offen", "✅ Gewonnen", "❌ Verloren"])},
+                hide_index=True, use_container_width=True
+            )
+            for idx, row in edited_df.iterrows():
+                st.session_state.wett_liste[idx]["Ergebnis"] = row["Ergebnis"]
+                st.session_state.wett_liste[idx]["Status"] = row["Status"]
+
+        csv_data = df_show.to_csv(index=False).encode('utf-8')
+        st.download_button("💾 Gefilterte Liste als Excel/CSV speichern", csv_data, "meine_wetten.csv", "text/csv")
