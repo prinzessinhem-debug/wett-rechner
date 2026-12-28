@@ -13,16 +13,23 @@ if "wett_liste" not in st.session_state:
 TOR_LINIEN = (0.5, 1.5, 2.5, 3.5, 4.5, 5.5)
 MIN_QUOTE, MAX_QUOTE = 1.01, 1000.0
 
+def lade_key(name):
+    # Ohne secrets.toml (lokaler Betrieb) einfach leeres Feld anzeigen
+    try:
+        return st.secrets.get(name, "")
+    except Exception:
+        return ""
+
 def begrenze_quote(quote):
     return min(max(float(quote), MIN_QUOTE), MAX_QUOTE)
 
-def ampel_farbe(prob, ev):
-    # Nur Wetten mit positivem Erwartungswert dürfen grün oder gelb sein
-    if ev <= 0:
-        return "rot"
-    if prob >= 52.0 or (ev >= 3.0 and prob >= 40.0):
+def ampel_farbe(prob):
+    # Die Ampel richtet sich nur nach der Gewinnwahrscheinlichkeit
+    if prob >= 52.0:
         return "gruen"
-    return "gelb"
+    if prob >= 42.0:
+        return "gelb"
+    return "rot"
 
 CSV_ZUORDNUNG = {
     "soccer_germany_bundesliga": "D1",
@@ -129,21 +136,20 @@ def zeige_ergebnis(titel, prob, quote, bankroll):
     empf_prozent = min(max(kelly * 0.25 * 100, 0), 5.0)
     einsatz_euro = (bankroll * empf_prozent) / 100.0
 
-    farbe = ampel_farbe(prob, ev)
-    if farbe == "gruen":
-        st.success(f"**🟢 GRÜN – EMPFEHLUNG: {titel}**\n\n"
-                   f"Wahrscheinlichkeit: **{prob:.1f}%** (Faire Quote: {faire_quote:.2f}) | "
-                   f"Quote: **{quote:.2f}** | EV: **{ev:+.1f}%**\n\n"
-                   f"💡 *Empfohlener Einsatz:* **{einsatz_euro:.2f} €** ({empf_prozent:.1f}% deines Guthabens)")
-    elif farbe == "gelb":
-        st.warning(f"**🟡 GELB – MIT RISIKO: {titel}**\n\n"
-                   f"Wahrscheinlichkeit: **{prob:.1f}%** (Faire Quote: {faire_quote:.2f}) | "
-                   f"Quote: **{quote:.2f}** | EV: **{ev:+.1f}%**\n\n"
-                   f"💡 *Maximaler Einsatz:* **{max(einsatz_euro, bankroll*0.01):.2f} €** (1% Risiko-Einsatz)")
+    text = (f"Gewinnwahrscheinlichkeit: **{prob:.1f}%**\n\n"
+            f"Quote: **{quote:.2f}** | Faire Quote: {faire_quote:.2f} | EV: {ev:+.1f}%\n\n")
+    if ev > 0:
+        text += f"💡 Quote lohnt sich laut Modell. Einsatz höchstens **{einsatz_euro:.2f} €** ({empf_prozent:.1f}% deines Guthabens)"
     else:
-        st.error(f"**🔴 ROT – NICHT WETTEN: {titel}**\n\n"
-                 f"Wahrscheinlichkeit: **{prob:.1f}%** (Faire Quote: {faire_quote:.2f}) | "
-                 f"Quote: **{quote:.2f}** | EV: **{ev:+.1f}%**")
+        text += f"ℹ️ Quote zu niedrig, lohnt sich erst über {faire_quote:.2f}"
+
+    farbe = ampel_farbe(prob)
+    if farbe == "gruen":
+        st.success(f"**🟢 WAHRSCHEINLICH: {titel}**\n\n{text}")
+    elif farbe == "gelb":
+        st.warning(f"**🟡 OFFEN: {titel}**\n\n{text}")
+    else:
+        st.error(f"**🔴 UNWAHRSCHEINLICH: {titel}**\n\n{text}")
 
 @st.cache_data(ttl=1800)
 def lade_rohe_tabelle(liga_code):
@@ -205,10 +211,10 @@ c_top1, c_top2, c_top3 = st.columns(3)
 with c_top1:
     bankroll = st.number_input("💰 Bankroll (€):", min_value=10.0, value=100.0, step=10.0)
 with c_top2:
-    def_odds = st.secrets["ODDS_API_KEY"] if "ODDS_API_KEY" in st.secrets else ""
+    def_odds = lade_key("ODDS_API_KEY")
     api_key = st.text_input("🔑 Odds API Key:", value=def_odds, type="password")
 with c_top3:
-    def_sports = st.secrets["API_SPORTS_KEY"] if "API_SPORTS_KEY" in st.secrets else ""
+    def_sports = lade_key("API_SPORTS_KEY")
     sports_key = st.text_input("🏥 API-Sports Key:", value=def_sports, type="password")
 
 tab_live, tab_manuell, tab_tracker = st.tabs((
@@ -395,23 +401,8 @@ with tab_live:
             st.info(f"**Platz {rang}: {w_name}** — Wahrscheinlichkeit: **{w_prob:.1f}%** (Faire Quote: {100/w_prob:.2f})")
 
         st.markdown("### 2. Alle Über / Unter Tor-Linien im Überblick")
-        def tor_ampel(prob, quote=None):
-            if quote is not None:
-                ev = ((prob / 100) * quote - 1) * 100
-                farbe = ampel_farbe(prob, ev)
-                if farbe == "gruen":
-                    return f"🟢 Empfehlung (EV {ev:+.1f}%)"
-                elif farbe == "gelb":
-                    return f"🟡 Risiko (EV {ev:+.1f}%)"
-                else:
-                    return f"🔴 Nicht wetten (EV {ev:+.1f}%)"
-            else:
-                if prob >= 65.0:
-                    return "🟢 Sehr wahrscheinlich"
-                elif prob >= 50.0:
-                    return "🟡 Möglich / Risiko"
-                else:
-                    return "🔴 Unwahrscheinlich"
+        def tor_ampel(prob):
+            return {"gruen": "🟢 Wahrscheinlich", "gelb": "🟡 Offen", "rot": "🔴 Unwahrscheinlich"}[ampel_farbe(prob)]
 
         tabellen_daten = list()
         for l, vals in lin_dict.items():
@@ -422,10 +413,10 @@ with tab_live:
                 "Linie": f"👉 {l} Tore" if is_selected else f"{l} Tore",
                 "Über %": f"{p_ov:.1f}%",
                 "Faire Quote Über": f"{100/max(p_ov,0.1):.2f}",
-                "Ampel Über": tor_ampel(p_ov, ls['q_over'] if is_selected else None),
+                "Ampel Über": tor_ampel(p_ov),
                 "Unter %": f"{p_un:.1f}%",
                 "Faire Quote Unter": f"{100/max(p_un,0.1):.2f}",
-                "Ampel Unter": tor_ampel(p_un, ls['q_under'] if is_selected else None)
+                "Ampel Unter": tor_ampel(p_un)
             })
         st.dataframe(pd.DataFrame(tabellen_daten), hide_index=True, use_container_width=True)
 
