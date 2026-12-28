@@ -244,20 +244,48 @@ with tab_fussball:
             st.info(f"**Platz {rang}: {w_name}** — Wahrscheinlichkeit: **{w_prob:.1f}%** (Faire Quote: {100/w_prob:.2f})")
 
         st.markdown("### 2. Alle Über / Unter Tor-Linien im Überblick")
-        df_linien = pd.DataFrame([
-            {"Linie": f"{l} Tore", "Über %": f"{vals[0]:.1f}%", "Faire Quote Über": f"{100/max(vals[0],0.1):.2f}",
-             "Unter %": f"{vals[1]:.1f}%", "Faire Quote Unter": f"{100/max(vals[1],0.1):.2f}"}
-            for l, vals in ls['alle_linien'].items()
-        ])
+        
+        def tor_ampel(prob, quote=None):
+            if quote is not None:
+                ev = ((prob / 100) * quote - 1) * 100
+                if (prob >= 52.0 and ev >= -15.0) or (ev >= 3.0 and prob >= 40.0):
+                    return f"🟢 Empfehlung (EV {ev:+.1f}%)"
+                elif (prob >= 42.0 and ev >= -15.0) or (ev > 0):
+                    return f"🟡 Risiko (EV {ev:+.1f}%)"
+                else:
+                    return f"🔴 Nicht wetten (EV {ev:+.1f}%)"
+            else:
+                if prob >= 65.0:
+                    return "🟢 Sehr wahrscheinlich"
+                elif prob >= 50.0:
+                    return "🟡 Möglich / Risiko"
+                else:
+                    return "🔴 Unwahrscheinlich"
+
+        tabellen_daten = []
+        for l, vals in ls['alle_linien'].items():
+            p_ov, p_un = vals[0], vals[1]
+            is_selected = (l == ls['tor_linie'])
+            ampel_ov = tor_ampel(p_ov, ls['q_over'] if is_selected else None)
+            ampel_un = tor_ampel(p_un, ls['q_under'] if is_selected else None)
+            
+            tabellen_daten.append({
+                "Linie": f"👉 {l} Tore" if is_selected else f"{l} Tore",
+                "Über %": f"{p_ov:.1f}%",
+                "Faire Quote Über": f"{100/max(p_ov,0.1):.2f}",
+                "Ampel Über": ampel_ov,
+                "Unter %": f"{p_un:.1f}%",
+                "Faire Quote Unter": f"{100/max(p_un,0.1):.2f}",
+                "Ampel Unter": ampel_un
+            })
+
+        df_linien = pd.DataFrame(tabellen_daten)
         st.dataframe(df_linien, hide_index=True, use_container_width=True)
 
-        st.markdown("### 3. Deine ausgewählten Quoten im Ampel-Check")
+        st.markdown("### 3. Spielausgang (1X2) im Ampel-Check")
         zeige_ergebnis(f"Heimsieg ({ls['heim']})", ls['p1'], ls['q1'], bankroll)
         zeige_ergebnis("Unentschieden (X)", ls['px'], ls['qx'], bankroll)
         zeige_ergebnis(f"Auswärtssieg ({ls['ausw']})", ls['p2'], ls['q2'], bankroll)
-        p_ov_sel, p_un_sel = ls['alle_linien'][ls['tor_linie']]
-        zeige_ergebnis(f"Über {ls['tor_linie']} Tore", p_ov_sel, ls['q_over'], bankroll)
-        zeige_ergebnis(f"Unter {ls['tor_linie']} Tore", p_un_sel, ls['q_under'], bankroll)
 
         st.markdown("### 4. Wette in deine Liste übernehmen")
         tr1, tr2 = st.columns([2, 1])
@@ -356,13 +384,11 @@ with tab_tracker:
     if len(st.session_state.wett_liste) == 0:
         st.info("Noch keine Wetten gespeichert. Berechne ein Spiel im Fußball-Tab und klicke unten auf 'Zu Meine Wetten hinzufügen'.")
     else:
-        # Datums-Filter
         alle_daten = ["Alle Daten"] + sorted(list(set(w["Datum"] for w in st.session_state.wett_liste)), reverse=True)
         gew_datum = st.selectbox("📅 Nach Datum filtern:", alle_daten)
         
         gefiltert = [w for w in st.session_state.wett_liste if gew_datum == "Alle Daten" or w["Datum"] == gew_datum]
         
-        # Treffer-Dashboard berechnen
         abgeschlossen = [w for w in gefiltert if w["Status"] in ["✅ Gewonnen", "❌ Verloren"]]
         if abgeschlossen:
             siege = sum(1 for w in abgeschlossen if w["Status"] == "✅ Gewonnen")
@@ -377,7 +403,6 @@ with tab_tracker:
         else:
             st.caption("Setze mindestens eine Wette auf '✅ Gewonnen' oder '❌ Verloren', um deine Trefferquote zu sehen.")
 
-        # Farbig markierte Vorschau-Tabelle (Grün = Gewonnen, Rot = Verloren)
         st.markdown("### Farbliche Übersicht (Grün = Richtig)")
         df_show = pd.DataFrame(gefiltert)[["Datum", "Spiel", "Tipp", "Quote", "Ergebnis", "Status"]]
         
@@ -390,7 +415,6 @@ with tab_tracker:
 
         st.dataframe(df_show.style.apply(farbe_zeile, axis=1), hide_index=True, use_container_width=True)
 
-        # Bearbeitungs-Tabelle (um Status & Ergebnis anzuklicken)
         with st.expander("✏️ Ergebnisse oder Status manuell anklicken / bearbeiten"):
             df_all = pd.DataFrame(st.session_state.wett_liste)
             edited_df = st.data_editor(
