@@ -34,12 +34,14 @@ def zeige_ergebnis(titel, prob, quote, bankroll):
                  f"Betano: **{quote:.2f}** | EV: **{ev:+.1f}%**")
 
 LIGEN = {
+    "🌍 Andere Liga (Weltweit / Libyen / Nigeria / Pokal - Manuell)": "MANUELL",
     "Deutschland - 1. Bundesliga": "D1",
     "Deutschland - 2. Bundesliga": "D2",
     "England - Premier League": "E0",
     "England - Championship": "E1",
     "England - League One": "E2",
     "England - League Two": "E3",
+    "England - National League (5. Liga)": "EC",
     "Spanien - La Liga": "SP1",
     "Spanien - La Liga 2": "SP2",
     "Italien - Serie A": "I1",
@@ -116,9 +118,8 @@ def dixon_coles_matrix(exp_h, exp_a, rho=-0.08):
     matrix /= np.sum(matrix)
     return matrix
 
-
 st.title("🏆 Multi-Sport Wettanalyse-Tool")
-st.caption("Fußball • Tennis (ATP, WTA, Challenger, ITF) • Basketball (Alle Ligen)")
+st.caption("Fußball (Alle Ligen weltweit) • Tennis (Alle Touren) • Basketball (Alle Ligen)")
 
 bankroll = st.number_input("💰 Dein Wett-Guthaben / Bankroll (€):", min_value=10.0, value=100.0, step=10.0)
 
@@ -126,22 +127,36 @@ tab_fussball, tab_tennis, tab_basket = st.tabs(["⚽ Fußball", "🎾 Tennis (Al
 
 with tab_fussball:
     liga_name = st.selectbox("1. Liga auswählen:", list(LIGEN.keys()))
-    stats, avg_h, avg_a, teams, hat_schuesse = lade_liga_daten(LIGEN[liga_name])
+    liga_code = LIGEN[liga_name]
 
-    col1, col2 = st.columns(2)
-    with col1:
-        heimteam = st.selectbox("Heimteam (links/oben):", teams, index=0)
-    with col2:
-        auswaertsteam = st.selectbox("Auswärtsteam (rechts/unten):", teams, index=1 if len(teams) > 1 else 0)
+    if liga_code == "MANUELL":
+        st.info("Tipp: Klicke bei Betano auf das kleine **Statistik-Symbol** rechts neben dem Spiel und trage die Ø Tore pro Spiel ein.")
+        mc1, mc2 = st.columns(2)
+        with mc1:
+            heimteam = st.text_input("Heimteam (links/oben):", value="Olympic Azzaweya")
+            h_tore_fuer = st.number_input("Ø Geschossene Tore (Heim):", 0.1, 6.0, 1.60, 0.1)
+            h_tore_gegen = st.number_input("Ø Kassierte Tore (Heim):", 0.1, 6.0, 0.80, 0.1)
+        with mc2:
+            auswaertsteam = st.text_input("Auswärtsteam (rechts/unten):", value="Al Madina")
+            a_tore_fuer = st.number_input("Ø Geschossene Tore (Auswärts):", 0.1, 6.0, 1.00, 0.1)
+            a_tore_gegen = st.number_input("Ø Kassierte Tore (Auswärts):", 0.1, 6.0, 1.40, 0.1)
+        hat_schuesse = False
+    else:
+        stats, avg_h, avg_a, teams, hat_schuesse = lade_liga_daten(liga_code)
+        col1, col2 = st.columns(2)
+        with col1:
+            heimteam = st.selectbox("Heimteam (links/oben):", teams, index=0)
+        with col2:
+            auswaertsteam = st.selectbox("Auswärtsteam (rechts/unten):", teams, index=1 if len(teams) > 1 else 0)
 
     st.subheader("2. Betano-Quoten eingeben")
     q_col1, q_col2, q_col3 = st.columns(3)
     with q_col1:
-        q1 = st.number_input("Quote 1 (Heim)", min_value=1.01, value=1.80, step=0.05)
+        q1 = st.number_input("Quote 1 (Heim)", min_value=1.01, value=1.70, step=0.05)
     with q_col2:
-        qx = st.number_input("Quote X (Unent.)", min_value=1.01, value=3.50, step=0.05)
+        qx = st.number_input("Quote X (Unent.)", min_value=1.01, value=3.40, step=0.05)
     with q_col3:
-        q2 = st.number_input("Quote 2 (Auswärts)", min_value=1.01, value=4.20, step=0.05)
+        q2 = st.number_input("Quote 2 (Auswärts)", min_value=1.01, value=4.40, step=0.05)
 
     t_col1, t_col2 = st.columns(2)
     with t_col1:
@@ -157,8 +172,12 @@ with tab_fussball:
         if heimteam == auswaertsteam:
             st.error("Bitte wähle zwei unterschiedliche Teams aus!")
         else:
-            exp_h = stats[heimteam]['att_h'] * stats[auswaertsteam]['def_a'] * avg_h
-            exp_a = stats[auswaertsteam]['att_a'] * stats[heimteam]['def_h'] * avg_a
+            if liga_code == "MANUELL":
+                exp_h = ((h_tore_fuer + a_tore_gegen) / 2.0) * 1.10
+                exp_a = ((a_tore_fuer + h_tore_gegen) / 2.0) * 0.90
+            else:
+                exp_h = stats[heimteam]['att_h'] * stats[auswaertsteam]['def_a'] * avg_h
+                exp_a = stats[auswaertsteam]['att_a'] * stats[heimteam]['def_h'] * avg_a
             
             faktor = news_impact_f / 100.0
             if faktor < 0:
@@ -180,7 +199,7 @@ with tab_fussball:
             m1, m2, m3 = st.columns(3)
             m1.metric("Erwartete Tore", f"{exp_h:.2f} : {exp_a:.2f}")
             m2.metric("Beide treffen (Ja)", f"{p_btts:.1f}%")
-            m3.metric("Daten-Qualität", "Tore + Schüsse (xG)" if hat_schuesse else "Nur Tore")
+            m3.metric("Daten-Modus", "Tore + Schüsse (xG)" if hat_schuesse else "Manuell / Tore")
             
             if news_text_f:
                 st.info(f"📰 News ({news_impact_f:+}%): {news_text_f}")
@@ -293,6 +312,7 @@ with tab_basket:
         m1, m2, m3 = st.columns(3)
         m1.metric("Erwartetes Ergebnis", f"{exp_pts_h:.1f} : {exp_pts_a:.1f}")
         m2.metric("Erwartete Gesamtpunkte", f"{exp_total:.1f} Pkt")
+
         m3.metric("Erwarteter Vorsprung", f"{b_heim if exp_diff >= 0 else b_ausw} +{abs(exp_diff):.1f}")
         
         if news_text_b:
@@ -305,3 +325,4 @@ with tab_basket:
         st.markdown(f"### 2. Gesamtpunkte (Linie: {line_pts})")
         zeige_ergebnis(f"Über {line_pts} Punkte", prob_b_over, b_q_over, bankroll)
         zeige_ergebnis(f"Unter {line_pts} Punkte", prob_b_under, b_q_under, bankroll)
+
