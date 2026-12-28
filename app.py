@@ -415,16 +415,33 @@ with tab_tracker:
 
         st.dataframe(df_show.style.apply(farbe_zeile, axis=1), hide_index=True, use_container_width=True)
 
-        with st.expander("✏️ Ergebnisse oder Status manuell anklicken / bearbeiten"):
+             with st.expander("✏️ Ergebnisse, Status bearbeiten oder Zeilen löschen", expanded=True):
+            st.caption("Tipp: Zum Löschen einer Zeile links vor dem Datum das Häkchen setzen und oben rechts auf den Mülleimer klicken.")
             df_all = pd.DataFrame(st.session_state.wett_liste)
             edited_df = st.data_editor(
                 df_all[["Datum", "Spiel", "Tipp", "Quote", "Ergebnis", "Status"]],
                 column_config={"Status": st.column_config.SelectboxColumn("Status", options=["⏳ Offen", "✅ Gewonnen", "❌ Verloren"])},
-                hide_index=True, use_container_width=True
+                num_rows="dynamic",
+                hide_index=True,
+                use_container_width=True
             )
-            for idx, row in edited_df.iterrows():
-                st.session_state.wett_liste[idx]["Ergebnis"] = row["Ergebnis"]
-                st.session_state.wett_liste[idx]["Status"] = row["Status"]
+            if len(edited_df) != len(st.session_state.wett_liste):
+                alte_liste = st.session_state.wett_liste
+                neue_liste = []
+                for idx, row in edited_df.iterrows():
+                    eintrag = alte_liste[idx] if idx < len(alte_liste) else {"LigaCode": "MANUELL", "Heim": "", "Ausw": ""}
+                    eintrag.update(row.to_dict())
+                    neue_liste.append(eintrag)
+                st.session_state.wett_liste = neue_liste
+                st.rerun()
+            else:
+                for idx, row in edited_df.iterrows():
+                    st.session_state.wett_liste[idx]["Datum"] = row["Datum"]
+                    st.session_state.wett_liste[idx]["Spiel"] = row["Spiel"]
+                    st.session_state.wett_liste[idx]["Tipp"] = row["Tipp"]
+                    st.session_state.wett_liste[idx]["Quote"] = row["Quote"]
+                    st.session_state.wett_liste[idx]["Ergebnis"] = row["Ergebnis"]
+                    st.session_state.wett_liste[idx]["Status"] = row["Status"]
 
         csv_data = df_show.to_csv(index=False).encode('utf-8')
         st.download_button("💾 Gefilterte Liste als Excel/CSV speichern", csv_data, "meine_wetten.csv", "text/csv")
