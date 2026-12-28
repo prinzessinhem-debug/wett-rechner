@@ -35,12 +35,11 @@ ODDS_LIGEN = {
 def lade_live_spiele(sport_key, api_key):
     if not api_key:
         return []
-    host = "https://" + "https://the-odds-api.com"
+    host = "https://api." + "the-odds-api" + ".com"
     pfad = f"/v4/sports/{sport_key}/odds/"
-    url = host + pfad
     params = {"apiKey": api_key, "regions": "eu", "markets": "h2h,totals", "oddsFormat": "decimal"}
     try:
-        resp = requests.get(url, params=params, timeout=10)
+        resp = requests.get(host + pfad, params=params, timeout=10)
         return resp.json() if resp.status_code == 200 else []
     except Exception:
         return []
@@ -49,17 +48,15 @@ def lade_live_spiele(sport_key, api_key):
 def lade_verletzungen_fussball(heim_name, ausw_name, datum_str, sports_key):
     if not sports_key:
         return [], [], "Kein API-Sports Key hinterlegt"
-    base_url = "https://" + "v3.football.api-sports.io"
+    base_url = "https://v3.football." + "api-sports" + ".io"
     headers = {"x-apisports-key": sports_key}
     try:
         r_fix = requests.get(base_url + "/fixtures", headers=headers, params={"date": datum_str}, timeout=10)
         if r_fix.status_code != 200:
             return [], [], "API-Abruf limitiert oder ungültig"
         fixtures = r_fix.json().get("response", [])
-        
         fixture_id, home_id, away_id = None, None, None
         h_low, a_low = heim_name.lower(), ausw_name.lower()
-        
         for f in fixtures:
             fh = f["teams"]["home"]["name"].lower()
             fa = f["teams"]["away"]["name"].lower()
@@ -68,13 +65,10 @@ def lade_verletzungen_fussball(heim_name, ausw_name, datum_str, sports_key):
                 home_id = f["teams"]["home"]["id"]
                 away_id = f["teams"]["away"]["id"]
                 break
-                
         if not fixture_id:
             return [], [], "Spiel in Verletzungs-Datenbank noch nicht gelistet"
-            
         r_inj = requests.get(base_url + "/injuries", headers=headers, params={"fixture": fixture_id}, timeout=10)
         inj_list = r_inj.json().get("response", []) if r_inj.status_code == 200 else []
-        
         heim_ausfaelle, ausw_ausfaelle = [], []
         for item in inj_list:
             p_name = item["player"]["name"]
@@ -85,7 +79,6 @@ def lade_verletzungen_fussball(heim_name, ausw_name, datum_str, sports_key):
                 heim_ausfaelle.append(eintrag)
             elif t_id == away_id and eintrag not in ausw_ausfaelle:
                 ausw_ausfaelle.append(eintrag)
-                
         return heim_ausfaelle, ausw_ausfaelle, "OK"
     except Exception as e:
         return [], [], f"Hinweis: {e}"
@@ -118,7 +111,7 @@ def zeige_ergebnis(titel, prob, quote, bankroll):
 
 @st.cache_data(ttl=1800)
 def lade_rohe_tabelle(liga_code):
-    domain = "https://" + "www.football-data.co.uk"
+    domain = "https://www." + "football-data" + ".co.uk"
     pfad = f"/mmz4281/2627/{liga_code}.csv"
     return pd.read_csv(domain + pfad)
 
@@ -336,12 +329,7 @@ with tab_live:
                         ro, ru = 1/q_ov_auto, 1/q_un_auto
                         po_fair = (ro / (ro + ru)) * 100
                         zeige_ergebnis(f"Über {linie_live} Punkte", po_fair, q_ov_live, bankroll)
-zeige_ergebnis(f"Unter {linie_live} Punkte", 100 - po_fair, q_un_live, bankroll)
-
----
-
-### Teil 3 (ganz unten einfügen):
-```python
+                        zeige_ergebnis(f"Unter {linie_live} Punkte", 100 - po_fair, q_un_live, bankroll)
     if "letztes_spiel" in st.session_state:
         ls = st.session_state.letztes_spiel
         st.divider()
